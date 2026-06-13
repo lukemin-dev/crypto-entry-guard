@@ -54,6 +54,7 @@ const el = {
   loadingText:    $('loading-text'),
   emptyState:     $('empty-state'),
   analysisResult: $('analysis-result'),
+  themeToggle:    $('theme-toggle'),
 
   // Hero 영역
   heroPrice:       $('hero-price'),
@@ -129,6 +130,18 @@ async function init() {
   ws.onStatusChange = onWsStatus;
   ws.onKlineUpdate  = onKlineUpdate;
   ws.onMarkPrice    = onMarkPrice;
+  // Theme toggle handling
+  el.themeToggle.addEventListener('click', toggleTheme);
+  // Apply saved theme on init
+  const savedTheme = localStorage.getItem('theme');
+  if (savedTheme) {
+    document.body.dataset.theme = savedTheme;
+    updateThemeToggleIcon(savedTheme);
+  } else {
+    document.body.dataset.theme = 'dark';
+    updateThemeToggleIcon('dark');
+  }
+// duplicate ws.onMarkPrice assignment removed
 
   // 캔들 타이머 시작
   startCandleTimer();
@@ -664,6 +677,22 @@ function toggleBreakdown() {
   const visible = el.breakdownTable.classList.toggle('visible');
   el.breakdownIcon.textContent = visible ? '▴' : '▾';
   el.breakdownLabel.textContent = visible ? '항목별 점수 분해 닫기' : '항목별 점수 분해 보기';
+}
+
+// Theme toggle functions
+function toggleTheme() {
+  const current = document.body.dataset.theme;
+  const newTheme = current === 'dark' ? 'light' : 'dark';
+  document.body.dataset.theme = newTheme;
+  localStorage.setItem('theme', newTheme);
+  updateThemeToggleIcon(newTheme);
+}
+
+function updateThemeToggleIcon(theme) {
+  const btn = el.themeToggle;
+  if (!btn) return;
+  btn.textContent = theme === 'dark' ? '🌙' : '☀️';
+  btn.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
 }
 
 // ── XSS 방어 ────────────────────────────────────────────
