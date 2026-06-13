@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crypto Entry Guard</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+
+<!-- ── 헤더 & 입력 ─────────────────────────────────────────────── -->
+<div class="header-compact">
+  <div class="symbol-input-wrap">
+    <input type="text" id="symbol-input" class="symbol-input" placeholder="BTCUSDT, ETHUSDT..." autocomplete="off" spellcheck="false" maxlength="20" />
+    <button class="symbol-clear-btn" id="clear-btn">✕</button>
+    <div class="symbol-suggestions" id="symbol-suggestions"></div>
+  </div>
+  <button class="analyze-btn" id="analyze-btn">분석</button>
+</div>
+
+<!-- ── 상태 화면 ───────────────────────────────────────── -->
+<div class="center-overlay" id="loading-overlay">
+  <div class="spinner"></div>
+  <span id="loading-text">데이터 불러오는 중...</span>
+</div>
+
+<div class="center-overlay" id="error-msg" style="color:var(--red);"></div>
+
+<div class="center-overlay" id="empty-state" style="display:flex;">
+  <div style="font-size:32px; margin-bottom:12px; opacity:0.5;">🛡️</div>
+  <div style="font-weight:600; font-size:14px; margin-bottom:4px; color:var(--text-soft);">심볼을 입력하세요</div>
+  <div style="color:var(--text-muted); line-height:1.4;">USDT 영구 선물 심볼 기준<br>진입 적합도를 분석합니다.</div>
+</div>
+
+<!-- ── 메인 콘텐츠 ───────────────────────────────────────── -->
+<div id="analysis-result" style="display:none;">
+
+  <!-- ① Hero 영역 -->
+  <section class="hero-card">
+    <div class="hero-top">
+      <div>
+        <div class="price-main" id="hero-price">—</div>
+        <div class="price-sub"><span id="hero-symbol">—</span> · <span id="hero-krw">—</span></div>
+      </div>
+      <span class="status-pill" id="hero-entry-status">—</span>
+    </div>
+    <div class="hero-meta">
+      <span id="hero-direction">—</span>
+      <span id="hero-strategy" style="color: var(--blue);">—</span>
+      <span id="hero-signal-type" style="color: var(--yellow);">—</span>
+    </div>
+    <div class="hero-reason" id="hero-reason">—</div>
+  </section>
+
+  <!-- ② 방향성 & 진입 사유 -->
+  <div class="card" style="padding-bottom:12px;">
+    <div class="card-title-row">
+      <span class="card-title">방향성 및 사유</span>
+      <span class="data-badge live"><i></i>Live</span>
+    </div>
+    
+    <div class="dir-row">
+      <span class="dir-label long-color">롱</span>
+      <div class="dir-track"><div class="dir-fill bg-long" id="long-bar" style="width:0%"></div></div>
+      <span class="dir-val long-color" id="long-score">—</span>
+    </div>
+    <div class="dir-row" style="margin-bottom:16px;">
+      <span class="dir-label short-color">숏</span>
+      <div class="dir-track"><div class="dir-fill bg-short" id="short-bar" style="width:0%"></div></div>
+      <span class="dir-val short-color" id="short-score">—</span>
+    </div>
+
+    <div class="blocker-list" id="blockers-body">
+      <!-- JS -->
+    </div>
+  </div>
+
+  <!-- ③ 리스크 관리 -->
+  <div class="card">
+    <div class="card-title-row">
+      <span class="card-title">리스크 관리</span>
+      <span class="data-badge live"><i></i>Live</span>
+    </div>
+    <div class="risk-grid">
+      <div class="risk-box">
+        <div class="r-label">진입가</div>
+        <div class="r-val" id="ri-entry">—</div>
+      </div>
+      <div class="risk-box sl-box">
+        <div class="r-label">손절가</div>
+        <div class="r-pct" id="ri-sl-pct" style="color:var(--red);">—</div>
+        <div class="r-val" id="ri-sl">—</div>
+      </div>
+      <div class="risk-box tp-box">
+        <div class="r-label">1차 익절</div>
+        <div class="r-pct" id="ri-tp1-pct" style="color:var(--green);">—</div>
+        <div class="r-val" id="ri-tp1">—</div>
+      </div>
+      <div class="risk-box tp-box">
+        <div class="r-label">2차 익절</div>
+        <div class="r-pct" id="ri-tp2-pct" style="color:var(--green);">—</div>
+        <div class="r-val" id="ri-tp2">—</div>
+      </div>
+    </div>
+    <div class="rr-pill" id="rr-badge">
+      손익비 (RR) <span id="rr-value" style="font-family:var(--font-mono); margin-left:8px;">—</span>
+    </div>
+  </div>
+
+  <!-- ④ 레버리지 위험 -->
+  <div class="card">
+    <div class="card-title-row">
+      <span class="card-title">레버리지 위험</span>
+      <span class="data-badge periodic"><i></i>60s</span>
+    </div>
+    <div style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">보수 기준 <span id="lev-max-val">—</span> 이하</div>
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th>배율</th>
+          <th style="text-align:center;">상태</th>
+          <th>청산 여유</th>
+          <th>예상 시간</th>
+        </tr>
+      </thead>
+      <tbody id="lev-tbody">
+        <!-- JS -->
+      </tbody>
+    </table>
+
+    <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--line);">
+      <div style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">TP/SL 기준 손익</div>
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>배율</th>
+            <th>손절</th>
+            <th>TP1</th>
+            <th>TP2</th>
+          </tr>
+        </thead>
+        <tbody id="pnl-tbody">
+          <!-- JS -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ⑤ 보조 지표 (Compact Grid) -->
+  <div class="compact-grid">
+    <div class="mini-card">
+      <div class="mini-title">선물 시장 심리</div>
+      <div id="mini-funding" class="mini-val">—</div>
+      <div id="mini-oi" class="mini-sub">—</div>
+    </div>
+    <div class="mini-card">
+      <div class="mini-title">호가 압력</div>
+      <div id="mini-ob-pressure" class="mini-val">—</div>
+      <div id="mini-ob-spread" class="mini-sub">—</div>
+    </div>
+    <div class="mini-card">
+      <div class="mini-title">그리드 적합도</div>
+      <div id="mini-grid-score" class="mini-val">—</div>
+      <div id="mini-grid-range" class="mini-sub">—</div>
+    </div>
+    <div class="mini-card">
+      <div class="mini-title">김프 (거래소 차)</div>
+      <div id="mini-premium" class="mini-val">—</div>
+      <div id="mini-premium-gap" class="mini-sub">—</div>
+    </div>
+    <div class="mini-card" style="grid-column: 1 / -1; display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <div class="mini-title" style="margin-bottom:0;">BTC 필터 (1H/4H)</div>
+        <div id="mini-btc-price" class="mini-sub">—</div>
+      </div>
+      <div id="mini-btc-trend" class="mini-val" style="margin:0;">—</div>
+    </div>
+  </div>
+
+  <!-- ⑥ Footer -->
+  <div class="footer-bar">
+    <div style="display:flex; gap:8px;">
+      <span class="data-badge live" id="ws-badge"><i></i>Live</span>
+      <span class="data-badge periodic"><i></i><span id="last-update-text">00:00</span></span>
+    </div>
+    <div id="candle-timer" style="font-family:var(--font-mono); font-weight:600; color:var(--text-soft);">—</div>
+  </div>
+
+  <button class="copy-btn" id="share-btn">📋 요약 복사</button>
+
+  <div class="pro-disclaimer">
+    <div style="font-weight:600; margin-bottom:4px; color:var(--text-soft);">Pro 준비중 · 광고/추적 코드 없음</div>
+    <div>분석 보조 도구이며 투자 조언이 아닙니다.</div>
+  </div>
+
+</div><!-- /analysis-result -->
+
+<script type="module" src="popup.js"></script>
+</body>
+</html>

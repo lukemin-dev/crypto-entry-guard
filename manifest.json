@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Crypto Entry Guard",
+  "version": "1.0.0",
+  "description": "바이낸스 선물 진입 검증 및 리스크 확인 도구. 투자 조언 아님.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Crypto Entry Guard — 진입 검증 도구"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://fapi.binance.com/*",
+    "https://fstream.binance.com/*",
+    "https://api.upbit.com/*",
+    "https://api.bithumb.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'self' https://fapi.binance.com https://fstream.binance.com wss://fstream.binance.com https://api.upbit.com https://api.bithumb.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+  }
+}
