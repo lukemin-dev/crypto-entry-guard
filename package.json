@@ -1,7 +1,7 @@
 {
   "name": "crypto-entry-guard",
   "version": "1.0.0",
-  "description": "",
+  "description": "Chrome extension for checking crypto futures entry conditions.",
   "main": "popup.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -11,8 +11,8 @@
     "url": "git+https://github.com/lukemin-dev/crypto-entry-guard.git"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "lukemin-dev",
+  "license": "MIT",
   "type": "module",
   "bugs": {
     "url": "https://github.com/lukemin-dev/crypto-entry-guard/issues"
