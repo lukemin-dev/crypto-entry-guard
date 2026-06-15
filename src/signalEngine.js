@@ -10,7 +10,7 @@ import { calcAllIndicators } from './indicators.js';
 /**
  * 점수 계산 항목 가중치 (합계 = 100)
  */
-const WEIGHTS = {
+export const TRADITIONAL_WEIGHTS = {
   ema15m:    15,
   ema1h:     15,
   ema4h:     15,
@@ -20,7 +20,30 @@ const WEIGHTS = {
   btcFilter: 15,
   atr:       10,
 };
-const MAX_SCORE = Object.values(WEIGHTS).reduce((a, b) => a + b, 0); // 100
+
+export const ELDER_WEIGHTS = {
+  ema15m:     8,  // 15m (단기): 비중 축소
+  ema1h:     12,  // 1h (중기): 비중 유지
+  ema4h:     20,  // 4h (장기 추세): 비중 대폭 확대
+  rsi:       10,
+  macd:      10,
+  volume:    10,
+  btcFilter: 20,  // BTC 추세 비중 확대
+  atr:       10,
+};
+
+export const OPTIMIZED_WEIGHTS = {
+  ema15m:     7,
+  ema1h:     18,
+  ema4h:     12,
+  rsi:       10,
+  macd:      10,
+  volume:    10,
+  btcFilter: 21,
+  atr:       10,
+};
+
+export const DEFAULT_WEIGHTS = OPTIMIZED_WEIGHTS;
 
 /** 안전한 숫자 → 0 변환 */
 function n(v) {
@@ -189,7 +212,9 @@ function inferStrategy(ind15m, longScore, shortScore) {
  * @param {Object} params
  * @returns {Object} 분석 결과 또는 { error: string }
  */
-export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h, btcCandles4h }) {
+export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h, btcCandles4h, customWeights }) {
+  const WEIGHTS = customWeights || DEFAULT_WEIGHTS;
+  const MAX_SCORE = Object.values(WEIGHTS).reduce((a, b) => a + b, 0);
   // ─── 지표 계산 ───────────────────────────────────────────
   const ind15m = calcAllIndicators(candles15m);
   const ind1h  = calcAllIndicators(candles1h);
@@ -239,8 +264,8 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
   const blockers = [];
 
   // 1. 점수 차 부족 → 방향성 불명확
-  if (scoreDiff < 25) {
-    blockers.push(`롱/숏 점수 차 ${scoreDiff}점 — 방향성 불명확 (25점 이상 필요)`);
+  if (scoreDiff < 35) {
+    blockers.push(`롱/숏 점수 차 ${scoreDiff}점 — 방향성 불명확 (35점 이상 필요)`);
   }
 
   // 2. RSI 경계
@@ -291,11 +316,16 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
     blockers.push(`손익비 1:${Number.isFinite(rr) ? rr.toFixed(2) : '?'} — 최소 1:2 미달`);
   }
 
+  // 7. ADX 추세 부재 (횡보장 차단)
+  if (ind15m.adx !== null && ind15m.adx < 25) {
+    blockers.push(`추세 강도 약함 (ADX ${ind15m.adx.toFixed(1)} < 25) — 횡보장 휩쏘 위험`);
+  }
+
   // ─── Entry 판단 ──────────────────────────────────────────
   let entry;
   if (blockers.length > 0) {
     const onlyMinor = blockers.every(b =>
-      b.includes('손익비') || b.includes('점수 차') || b.includes('방향성 불명확')
+      b.includes('손익비') || b.includes('점수 차') || b.includes('방향성 불명확') || b.includes('추세 강도 미달')
     );
     entry = onlyMinor ? 'WAIT' : 'BLOCKED';
   } else {
@@ -310,7 +340,7 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
   }
 
   // ─── 전략 ────────────────────────────────────────────────
-  const strategy = scoreDiff < 25 ? 'WATCH' : inferStrategy(ind15m, longScore, shortScore);
+  const strategy = scoreDiff < 35 ? 'WATCH' : inferStrategy(ind15m, longScore, shortScore);
 
   // ─── Preview / Confirmed ─────────────────────────────────
   const lastCandle15m = candles15m && candles15m.length > 0
@@ -371,6 +401,21 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
     },
   ];
 
+  // ─── 분할 매도/익절 가이드 ─────────────────────────────
+  let holdingTime = '알 수 없음';
+  let scaleOut = '알 수 없음';
+
+  if (['AVAILABLE', 'WAIT', 'CHASE_RISK'].includes(entry) && tp1 && tp2 && entryPrice) {
+    const isTrend = strategy.includes('TREND');
+    holdingTime = isTrend ? '약 2시간 ~ 8시간 (추세 지속)' : '약 1시간 ~ 4시간 (단기 반등/조정)';
+    
+    if (dominant === 'long') {
+      scaleOut = `[1차 매도] ${tp1.toFixed(2)} (물량 50% 익절, 손절선을 본절로 이동)\n[2차 매도] ${tp2.toFixed(2)} (남은 물량 전량 익절)`;
+    } else {
+      scaleOut = `[1차 숏청산] ${tp1.toFixed(2)} (물량 50% 익절, 손절선을 본절로 이동)\n[2차 숏청산] ${tp2.toFixed(2)} (남은 물량 전량 익절)`;
+    }
+  }
+
   return {
     longScore,
     shortScore,
@@ -392,6 +437,7 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
     scoreBreakdown,
     btcFilter,
     indicators: { ind15m, ind1h, ind4h },
+    tradeGuide: { holdingTime, scaleOut },
   };
 }
 

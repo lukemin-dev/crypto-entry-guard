@@ -75,7 +75,76 @@ export function calcRSI(closes, period = 14) {
 }
 
 /**
- * MACD 계산 (12, 26, 9)
+ * RMA (Wilder's Smoothing) 계산
+ */
+export function calcRMA(data, period) {
+  if (!data || data.length < period) return [];
+  const res = new Array(data.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += data[i];
+  res[period - 1] = sum / period;
+  for (let i = period; i < data.length; i++) {
+    res[i] = (res[i - 1] * (period - 1) + data[i]) / period;
+  }
+  return res;
+}
+
+/**
+ * ADX (Average Directional Index) 계산 (기본 14주기)
+ */
+export function calcADX(candles, period = 14) {
+  if (!candles || candles.length < period * 2) return [];
+  const tr = new Array(candles.length).fill(0);
+  const plusDM = new Array(candles.length).fill(0);
+  const minusDM = new Array(candles.length).fill(0);
+
+  for (let i = 1; i < candles.length; i++) {
+    const high = candles[i].high;
+    const low = candles[i].low;
+    const prevHigh = candles[i - 1].high;
+    const prevLow = candles[i - 1].low;
+    const prevClose = candles[i - 1].close;
+
+    tr[i] = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+    
+    const upMove = high - prevHigh;
+    const downMove = prevLow - low;
+    
+    if (upMove > downMove && upMove > 0) plusDM[i] = upMove;
+    if (downMove > upMove && downMove > 0) minusDM[i] = downMove;
+  }
+
+  const smoothedTR = calcRMA(tr.slice(1), period);
+  const smoothedPlusDM = calcRMA(plusDM.slice(1), period);
+  const smoothedMinusDM = calcRMA(minusDM.slice(1), period);
+
+  const dx = new Array(smoothedTR.length).fill(null);
+  for (let i = 0; i < smoothedTR.length; i++) {
+    if (smoothedTR[i] === null || smoothedTR[i] === 0) continue;
+    const plusDI = (smoothedPlusDM[i] / smoothedTR[i]) * 100;
+    const minusDI = (smoothedMinusDM[i] / smoothedTR[i]) * 100;
+    const diSum = plusDI + minusDI;
+    if (diSum > 0) {
+      dx[i] = (Math.abs(plusDI - minusDI) / diSum) * 100;
+    }
+  }
+
+  const adxArr = calcRMA(dx.filter(x => x !== null), period);
+  
+  // 패딩을 맞춰 원본 길이와 동일하게 반환
+  const res = new Array(candles.length).fill(null);
+  let adxIdx = adxArr.length - 1;
+  for (let i = candles.length - 1; i >= 0 && adxIdx >= 0; i--) {
+    if (dx[i - 1] !== null) { // dx 계산된 위치에 매핑
+      res[i] = adxArr[adxIdx--];
+    }
+  }
+  return res;
+}
+
+/**
+ * MACD 계산
+ (12, 26, 9)
  * 수정: histogram 인덱싱 버그 수정
  * @param {number[]} closes
  * @returns {{ macd: number[], signal: number[], histogram: number[] }}
@@ -198,11 +267,11 @@ export function calcAllIndicators(candles) {
 
   const ema20arr  = calcEMA(closes, 20);
   const ema50arr  = calcEMA(closes, 50);
-  // EMA200은 200개 캔들 필요 — 없으면 null
-  const ema200arr = closes.length >= 200 ? calcEMA(closes, 200) : [];
+  const ema200arr = calcEMA(closes, 200);
   const rsiArr    = calcRSI(closes, 14);
-  const macdData  = calcMACD(closes);
+  const macdData  = calcMACD(closes, 12, 26, 9);
   const atrArr    = calcATR(highs, lows, closes, 14);
+  const adxArr    = calcADX(candles, 14);
 
   // 최신 값 추출 (없으면 null)
   const ema20  = lastValid(ema20arr);
@@ -213,6 +282,7 @@ export function calcAllIndicators(candles) {
   const macdLine   = lastValid(macdData.macd);
   const signalLine = lastValid(macdData.signal);
   const atr        = lastValid(atrArr);
+  const adx        = lastValid(adxArr);
 
   const currentVol = volumes.length > 0 ? volumes[volumes.length - 1] : null;
   // 현재봉 제외한 20봉 평균
@@ -230,6 +300,7 @@ export function calcAllIndicators(candles) {
     macdLine:   safeNum(macdLine),
     signalLine: safeNum(signalLine),
     atr:        safeNum(atr),
+    adx:        safeNum(adx),
     currentVol: safeNum(currentVol),
     volSMA:     safeNum(volSMA),
     alignment,

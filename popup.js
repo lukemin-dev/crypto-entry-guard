@@ -14,6 +14,8 @@ import { extractBaseSymbol, fetchUpbitPrice, fetchBithumbPrice } from './src/exc
 import { calcPremium } from './src/exchangePremium.js';
 import { generateShareText } from './src/shareSummary.js';
 import { fetchUsdtKrwRate } from './src/exchangeRate.js';
+import { saveSignalSnapshot, settleOpenRecords, getTrackStats } from './src/trackRecord.js';
+import { runBacktest } from './src/backtestEngine.js';
 import {
   fmtPrice, fmtPct, fmtTimeLeft, fmtTime,
   directionLabel, entryLabel, strategyLabel, alignmentLabel,
@@ -71,6 +73,13 @@ const el = {
   shortScore:      $('short-score'),
   longBar:         $('long-bar'),
   shortBar:        $('short-bar'),
+  tgCard:         $('trade-guide-card'),
+  tgTime:         $('tg-time'),
+  tgDesc:         $('tg-desc'),
+  psCard:         $('position-sizer-card'),
+  psCapital:      $('ps-capital'),
+  psRisk:         $('ps-risk'),
+  psResult:       $('ps-result'),
   blockersBody:    $('blockers-body'),
 
   // 리스크 관리
@@ -106,6 +115,31 @@ const el = {
   wsBadge: $('ws-badge'),
   lastUpdate: $('last-update-text'),
   candleTimer: $('candle-timer'),
+
+  // Track Record
+  trackCard:         $('track-record-card'),
+  trackTotal:        $('track-total'),
+  trackWinrate:      $('track-winrate'),
+  trackWins:         $('track-wins'),
+  trackLosses:       $('track-losses'),
+  trackStreak:       $('track-streak'),
+  trackPending:      $('track-pending'),
+  trackPendingCount: $('track-pending-count'),
+  trackHistory:      $('track-history'),
+
+  // Backtest
+  backtestBtn:     $('backtest-btn'),
+  backtestCard:    $('backtest-card'),
+  btPeriod:        $('bt-period'),
+  btProgress:      $('bt-progress'),
+  btProgressFill:  $('bt-progress-fill'),
+  btProgressText:  $('bt-progress-text'),
+  btResults:       $('bt-results'),
+  btWinrate:       $('bt-winrate'),
+  btWins:          $('bt-wins'),
+  btLosses:        $('bt-losses'),
+  btSignals:       $('bt-signals'),
+  btDetails:       $('bt-details'),
 };
 
 // ── 초기화 ───────────────────────────────────────────────
@@ -125,6 +159,7 @@ async function init() {
     showEmpty();
   });
   el.shareBtn.addEventListener('click', onShare);
+  if (el.backtestBtn) el.backtestBtn.addEventListener('click', onBacktest);
 
   // WebSocket 콜백
   ws.onStatusChange = onWsStatus;
@@ -345,7 +380,7 @@ function classifyError(err) {
 }
 
 // ── 분석 실행 ───────────────────────────────────────────
-function runAnalysis() {
+async function runAnalysis() {
   if (!state.candles['15m'].length || !state.candles['1h'].length) return;
 
   let result;
@@ -441,6 +476,15 @@ function runAnalysis() {
   state.analysisResult = result;
   state.lastUpdate = new Date();
   renderResult(result);
+
+  // ── Track Record: 판정 → 저장 → 렌더 ──────────────────
+  try {
+    await settleOpenRecords(state.symbol, state.currentPrice);
+    await saveSignalSnapshot(result, state.symbol, state.currentPrice);
+    if(typeof renderTrackRecord === 'function') await renderTrackRecord();
+  } catch (e) {
+    console.warn('[popup] trackRecord 처리 실패:', e.message);
+  }
 }
 
 // ── 공유하기 ─────────────────────────────────────────────
@@ -491,9 +535,26 @@ function renderResult(r) {
   const entryText = entryLabel(r.entry);
   el.heroEntryStatus.textContent = entryText;
   el.heroEntryStatus.className = 'status-pill';
-  if (r.entry === 'AVAILABLE') el.heroEntryStatus.classList.add('good');
-  else if (r.entry === 'WAIT' || r.entry === 'CHASE_RISK') el.heroEntryStatus.classList.add('caution');
-  else el.heroEntryStatus.classList.add('danger');
+  
+  const actionTitle = document.getElementById('hero-action-title');
+  if (r.entry === 'AVAILABLE') {
+    el.heroEntryStatus.classList.add('good');
+    if (r.direction === 'LONG_DOMINANT') {
+      actionTitle.textContent = '🟢 롱 진입 (BUY LONG)';
+      actionTitle.className = 'action-title long';
+    } else {
+      actionTitle.textContent = '🔴 숏 진입 (SELL SHORT)';
+      actionTitle.className = 'action-title short';
+    }
+  } else if (r.entry === 'WAIT' || r.entry === 'CHASE_RISK') {
+    el.heroEntryStatus.classList.add('caution');
+    actionTitle.textContent = '🟡 관망 추천 (WAIT)';
+    actionTitle.className = 'action-title wait';
+  } else {
+    el.heroEntryStatus.classList.add('danger');
+    actionTitle.textContent = '🚫 진입 금지 (DO NOT ENTER)';
+    actionTitle.className = 'action-title danger';
+  }
 
   el.heroDirection.textContent = `${directionLabel(r.direction)}`;
   el.heroStrategy.textContent = strategyLabel(r.strategy);
@@ -837,3 +898,242 @@ function clearError() {
 
 // ── 시작 ─────────────────────────────────────────────────
 init();
+
+
+// ── 포지션 사이즈 계산기 ──────────────────────────────────────────
+function updatePositionSizer() {
+  const r = state.analysisResult;
+  if (!r || !r.entryPrice || !r.stopLoss) {
+    if(el.psResult) el.psResult.innerHTML = '진입가 및 손절가 데이터가 부족합니다.';
+    return;
+  }
+  if (r.entry === 'BLOCKED' || r.entry === 'WAIT') {
+    if(el.psResult) el.psResult.innerHTML = '현재 진입 대기(WAIT/BLOCKED) 상태이므로 계산하지 않습니다.';
+    return;
+  }
+
+  const capital = parseFloat(el.psCapital ? el.psCapital.value : 0);
+  const riskPct = parseFloat(el.psRisk ? el.psRisk.value : 0);
+
+  if (!capital || capital <= 0 || !riskPct || riskPct <= 0) {
+    if(el.psResult) el.psResult.innerHTML = '올바른 시드와 리스크 수치를 입력하세요.';
+    return;
+  }
+
+  const entry = r.entryPrice;
+  const sl = r.stopLoss;
+  const slDistancePct = Math.abs(entry - sl) / entry;
+
+  if (slDistancePct === 0) {
+    if(el.psResult) el.psResult.innerHTML = '손절가와 진입가가 동일합니다.';
+    return;
+  }
+
+  const riskDollar = capital * (riskPct / 100);
+  const positionSizeDollar = riskDollar / slDistancePct;
+  const recLeverage = Math.max(1, Math.ceil(positionSizeDollar / capital));
+
+  if(el.psResult) el.psResult.innerHTML = `
+    <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+      <span>감당할 손실금액:</span>
+      <strong style="color:var(--red);">-$${riskDollar.toFixed(2)}</strong>
+    </div>
+    <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+      <span>진입 수량 (Position Size):</span>
+      <strong style="color:var(--blue);">$${positionSizeDollar.toFixed(2)}</strong>
+    </div>
+    <div style="display:flex; justify-content:space-between; padding-top:6px; border-top:1px dashed var(--border);">
+      <span>최소 요구 레버리지:</span>
+      <strong style="color:var(--green);">${recLeverage}x</strong>
+    </div>
+  `;
+}
+
+// ── Track Record 렌더링 ──────────────────────────────────
+async function renderTrackRecord() {
+  try {
+    const stats = await getTrackStats();
+    const hasData = stats.total > 0 || stats.pending > 0;
+
+    if (!el.trackCard) return;
+    el.trackCard.style.display = 'block'; // 항상 표시
+    if (!hasData) {
+      // 빈 상태 메시지
+      el.trackTotal.textContent = '0';
+      el.trackWinrate.textContent = '—';
+      el.trackWins.textContent = '0';
+      el.trackLosses.textContent = '0';
+      el.trackStreak.textContent = '—';
+      el.trackPending.style.display = 'none';
+      el.trackHistory.innerHTML = '<div class="track-empty">📊 아직 기록이 없습니다.<br>"진입 가능" 분석 시 자동 기록됩니다.</div>';
+      return;
+    }
+
+    // 통계 수치
+    el.trackTotal.textContent = String(stats.total);
+    el.trackWinrate.textContent = stats.winRate !== null ? `${stats.winRate}%` : '—';
+    el.trackWins.textContent = String(stats.wins);
+    el.trackLosses.textContent = String(stats.losses);
+
+    // 연속 기록
+    if (stats.streak.type && stats.streak.count > 0) {
+      const icon = stats.streak.type === 'WIN' ? '🔥' : '💧';
+      el.trackStreak.textContent = `${icon}${stats.streak.count}`;
+    } else {
+      el.trackStreak.textContent = '—';
+    }
+
+    // 판정 대기
+    if (stats.pending > 0) {
+      el.trackPending.style.display = 'block';
+      el.trackPendingCount.textContent = String(stats.pending);
+    } else {
+      el.trackPending.style.display = 'none';
+    }
+
+    // 최근 5건 히스토리
+    el.trackHistory.innerHTML = stats.recent.map(r => {
+      const dirClass = (r.direction || '').toLowerCase();
+      const dirText = r.direction === 'LONG' ? '롱' : '숏';
+      let resultClass = 'pending';
+      let resultText = '⏳ 대기';
+      if (r.result === 'WIN') { resultClass = 'win'; resultText = '✅ 적중'; }
+      else if (r.result === 'LOSS') { resultClass = 'loss'; resultText = '❌ 실패'; }
+
+      const date = new Date(r.createdAt);
+      const timeStr = `${String(date.getMonth()+1).padStart(2,'0')}/${String(date.getDate()).padStart(2,'0')} ${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
+      
+      let entryBadge = '';
+      if (r.entry === 'WAIT') entryBadge = '<span style="color:var(--yellow); font-size:10px; margin-right:4px">[대기]</span>';
+      else if (r.entry === 'CHASE_RISK') entryBadge = '<span style="color:var(--red); font-size:10px; margin-right:4px">[추격]</span>';
+
+      return `
+        <div class="track-item">
+          <span class="track-symbol">${entryBadge}${escapeHtml(r.symbol)}</span>
+          <span class="track-dir ${dirClass}">${dirText}</span>
+          <span class="track-result ${resultClass}">${resultText}</span>
+          <span class="track-time">${timeStr}</span>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    console.warn('[popup] renderTrackRecord 실패:', e.message);
+  }
+}
+
+// ── 백테스트 실행 ──────────────────────────────────────
+async function onBacktest() {
+  const sym = state.symbol;
+  if (!sym) {
+    showError('심볼을 먼저 입력해주세요.');
+    return;
+  }
+
+  // UI: 로딩 상태
+  el.backtestCard.style.display = 'block';
+  el.btProgress.style.display = 'block';
+  el.btResults.style.display = 'none';
+  el.btProgressFill.style.width = '0%';
+  el.btProgressText.textContent = '데이터 로딩...';
+  el.backtestBtn.disabled = true;
+  el.backtestBtn.textContent = '⏳ 실행 중...';
+
+  try {
+    const stats = await runBacktest(sym, (pct) => {
+      el.btProgressFill.style.width = `${pct}%`;
+      if (pct < 30) el.btProgressText.textContent = '데이터 로딩...';
+      else if (pct < 90) el.btProgressText.textContent = '신호 분석 중...';
+      else el.btProgressText.textContent = '통계 집계...';
+    });
+
+    renderBacktestResults(stats);
+  } catch (e) {
+    el.btProgress.style.display = 'none';
+    el.btResults.style.display = 'none';
+    el.btDetails.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:var(--red); padding:12px;">❌ ${escapeHtml(e.message)}</div>`;
+    el.btResults.style.display = 'block';
+  } finally {
+    el.backtestBtn.disabled = false;
+    el.backtestBtn.textContent = '📈 백테스트 실행';
+  }
+}
+
+function renderBacktestResults(res) {
+  el.btProgress.style.display = 'none';
+  el.btResults.style.display = 'block';
+
+  // 기간 표시
+  if (res.period) {
+    const start = new Date(res.period.start);
+    const end = new Date(res.period.end);
+    const fmt = (d) => `${d.getMonth()+1}/${d.getDate()}`;
+    el.btPeriod.textContent = `${fmt(start)} ~ ${fmt(end)}`;
+    const pbEl = document.getElementById('bt-period-bars');
+    if (pbEl) pbEl.textContent = res.period.totalBars;
+  }
+
+  const t = res.traditional;
+  const e = res.elder;
+  const o = res.optimized;
+
+  const fmtNum = (v) => v !== null && v !== undefined && Number.isFinite(v) ? (v > 0 ? `+${v.toFixed(2)}%` : `${v.toFixed(2)}%`) : '—';
+  const colorWr = (v) => v >= 55 ? 'var(--green)' : v >= 45 ? 'var(--yellow)' : 'var(--red)';
+  const colorPnl = (v) => v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--text)';
+
+  const tbody = document.getElementById('bt-tbody');
+  if (!tbody) return;
+
+  tbody.innerHTML = `
+    <tr>
+      <td style="text-align:left; font-weight:600">승률</td>
+      <td style="color:${colorWr(t.winRate)}; font-weight:700">${t.winRate}%</td>
+      <td style="color:${colorWr(e.winRate)}; font-weight:700">${e.winRate}%</td>
+      <td style="color:${colorWr(o.winRate)}; font-weight:700">${o.winRate}%</td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">적중 / 실패</td>
+      <td><span style="color:var(--green)">${t.wins}</span> / <span style="color:var(--red)">${t.losses}</span></td>
+      <td><span style="color:var(--green)">${e.wins}</span> / <span style="color:var(--red)">${e.losses}</span></td>
+      <td><span style="color:var(--green)">${o.wins}</span> / <span style="color:var(--red)">${o.losses}</span></td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">총 신호 수</td>
+      <td>${t.totalSignals}</td>
+      <td>${e.totalSignals}</td>
+      <td>${o.totalSignals}</td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">평균 수익</td>
+      <td style="color:${colorPnl(t.avgPnl)}">${fmtNum(t.avgPnl)}</td>
+      <td style="color:${colorPnl(e.avgPnl)}">${fmtNum(e.avgPnl)}</td>
+      <td style="color:${colorPnl(o.avgPnl)}">${fmtNum(o.avgPnl)}</td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">총 수익</td>
+      <td style="color:${colorPnl(t.totalPnl)}">${fmtNum(t.totalPnl)}</td>
+      <td style="color:${colorPnl(e.totalPnl)}">${fmtNum(e.totalPnl)}</td>
+      <td style="color:${colorPnl(o.totalPnl)}">${fmtNum(o.totalPnl)}</td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">최대 손실</td>
+      <td style="color:var(--red)">${fmtNum(t.maxLoss)}</td>
+      <td style="color:var(--red)">${fmtNum(e.maxLoss)}</td>
+      <td style="color:var(--red)">${fmtNum(o.maxLoss)}</td>
+    </tr>
+    <tr>
+      <td style="text-align:left; font-weight:600">Profit Factor</td>
+      <td>${t.profitFactor}</td>
+      <td>${e.profitFactor}</td>
+      <td>${o.profitFactor}</td>
+    </tr>
+  `;
+  
+  // 가중치 정보 추가
+  if (o.weights) {
+    const w = o.weights;
+    const wText = `[AI 황금 비율] 15m: ${w.ema15m} | 1h: ${w.ema1h} | 4h: ${w.ema4h} | BTC: ${w.btcFilter}`;
+    let wRow = document.createElement('tr');
+    wRow.innerHTML = `<td colspan="4" style="text-align:center; padding-top:12px; font-size:11px; color:var(--yellow); font-weight:600;">${wText}</td>`;
+    tbody.appendChild(wRow);
+  }
+}

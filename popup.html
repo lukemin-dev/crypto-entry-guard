@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Crypto Entry Guard</title>
+  <style>
+    html, body { width: 420px; min-height: 600px; max-height: 600px; overflow-y: auto; }
+  </style>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -37,15 +40,18 @@
 <div id="analysis-result" style="display:none;">
 
   <!-- ① Hero 영역 -->
-  <section class="hero-card">
-    <div class="hero-top">
-      <div>
+  <section class="hero-card action-oriented">
+    <!-- 직관적인 Action 메시지 -->
+    <div id="hero-action-title" class="action-title">—</div>
+    
+    <div class="hero-top" style="justify-content: center; margin-bottom: 12px; margin-top: 8px;">
+      <div style="text-align: center;">
         <div class="price-main" id="hero-price">—</div>
         <div class="price-sub"><span id="hero-symbol">—</span> · <span id="hero-krw">—</span></div>
       </div>
-      <span class="status-pill" id="hero-entry-status">—</span>
     </div>
-    <div class="hero-meta">
+    <div class="hero-meta" style="justify-content: center;">
+      <span id="hero-entry-status" class="status-pill">—</span>
       <span id="hero-direction">—</span>
       <span id="hero-strategy" style="color: var(--blue);">—</span>
       <span id="hero-signal-type" style="color: var(--yellow);">—</span>
@@ -147,6 +153,35 @@
     </div>
   </div>
 
+  <!-- 분할 매도 가이드 -->
+  <div class="card" id="trade-guide-card" style="display:none; margin-top:0;">
+    <div class="card-title-row" style="margin-bottom:8px;">
+      <span class="card-title">💡 포지션 관리 가이드</span>
+      <span class="data-badge" id="tg-time" style="background:var(--bg); border:1px solid var(--border);"></span>
+    </div>
+    <div id="tg-desc" style="font-size:12px; line-height:1.5; color:var(--text-soft); white-space:pre-wrap;"></div>
+  </div>
+
+  <!-- 포지션 사이즈 계산기 -->
+  <div class="card" id="position-sizer-card" style="display:none; margin-top:0;">
+    <div class="card-title-row" style="margin-bottom:8px;">
+      <span class="card-title">⚖️ 리스크 기반 진입 수량 계산기</span>
+    </div>
+    <div style="display:flex; gap:8px; margin-bottom:8px;">
+      <div style="flex:1;">
+        <label style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:2px;">총 투자금 ($)</label>
+        <input type="number" id="ps-capital" class="input" value="1000" style="width:100%; padding:6px; font-size:13px; text-align:right;">
+      </div>
+      <div style="flex:1;">
+        <label style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:2px;">허용 리스크 (%)</label>
+        <input type="number" id="ps-risk" class="input" value="2" step="0.1" style="width:100%; padding:6px; font-size:13px; text-align:right;">
+      </div>
+    </div>
+    <div id="ps-result" style="background:var(--bg-hover); padding:10px; border-radius:4px; font-size:13px; line-height:1.5; color:var(--text-soft);">
+      계산 대기 중...
+    </div>
+  </div>
+
   <!-- ⑤ 보조 지표 (Compact Grid) -->
   <div class="compact-grid">
     <div class="mini-card">
@@ -195,6 +230,68 @@
   </div>
 
 </div><!-- /analysis-result -->
+
+<!-- ⑦ 추천 기록 (analysis-result 밖: 항상 접근 가능) -->
+<div class="card" id="track-record-card" style="display:none; margin: 0 14px 14px;">
+  <div class="card-title-row">
+    <span class="card-title">📊 추천 적중률</span>
+    <span class="data-badge periodic"><i></i><span id="track-total">0</span>건 판정</span>
+  </div>
+  <div class="track-stats-row">
+    <div class="track-stat">
+      <div class="track-stat-val" id="track-winrate">—</div>
+      <div class="track-stat-label">승률</div>
+    </div>
+    <div class="track-stat win">
+      <div class="track-stat-val" id="track-wins">0</div>
+      <div class="track-stat-label">적중</div>
+    </div>
+    <div class="track-stat loss">
+      <div class="track-stat-val" id="track-losses">0</div>
+      <div class="track-stat-label">실패</div>
+    </div>
+    <div class="track-stat">
+      <div class="track-stat-val" id="track-streak">—</div>
+      <div class="track-stat-label">연속</div>
+    </div>
+  </div>
+  <div class="track-pending" id="track-pending" style="display:none;">
+    <span>⏳ 판정 대기: <strong id="track-pending-count">0</strong>건</span>
+  </div>
+  <div class="track-history" id="track-history">
+    <!-- JS renders recent 5 records -->
+  </div>
+  <button class="bt-run-btn" id="backtest-btn">📈 백테스트 실행</button>
+</div>
+
+<!-- ⑧ 백테스트 결과 -->
+<div class="card" id="backtest-card" style="display:none; margin: 0 14px 14px;">
+  <div class="card-title-row">
+    <span class="card-title">📈 백테스트 결과</span>
+    <span class="data-badge periodic" id="bt-period"></span>
+  </div>
+  <div id="bt-progress" style="display:none;">
+    <div class="bt-progress-bar"><div class="bt-progress-fill" id="bt-progress-fill"></div></div>
+    <div class="bt-progress-text" id="bt-progress-text">데이터 로딩...</div>
+  </div>
+  <div id="bt-results" style="display:none; padding: 0 12px 12px;">
+    <table class="tbl" style="margin-top:0;">
+      <thead>
+        <tr>
+          <th style="text-align:left">항목</th>
+          <th>기존 (1:1:1)</th>
+          <th style="color:var(--purple)">개선 (Elder)</th>
+        </tr>
+      </thead>
+      <tbody id="bt-tbody">
+        <!-- JS renders rows -->
+      </tbody>
+    </table>
+    <div style="text-align:center; margin-top:8px; font-size:11px; color:var(--text-muted)">
+      분석 기간: <span id="bt-period-bars"></span>봉
+    </div>
+  </div>
+</div>
 
 <script type="module" src="popup.js"></script>
 </body>
