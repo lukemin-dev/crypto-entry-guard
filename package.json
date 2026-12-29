@@ -4,7 +4,8 @@
   "description": "Chrome extension for checking crypto futures entry conditions.",
   "main": "popup.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "lint": "eslint .",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
