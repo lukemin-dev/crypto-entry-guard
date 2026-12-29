@@ -4,8 +4,9 @@
  * NaN 방어 처리 포함
  */
 
-/** 안전한 숫자 변환 — NaN이면 null 반환 */
+/** 안전한 숫자 변환 — 값이 없거나 NaN이면 null 반환 */
 function safeNum(v) {
+  if (v === null || v === undefined) return null; // Number(null)은 0이라서 따로 거른다
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
@@ -120,7 +121,9 @@ export function calcADX(candles, period = 14) {
 
   const dx = new Array(smoothedTR.length).fill(null);
   for (let i = 0; i < smoothedTR.length; i++) {
-    if (smoothedTR[i] === null || smoothedTR[i] === 0) continue;
+    if (smoothedTR[i] === null) continue;
+    dx[i] = 0; // 움직임이나 방향이 전혀 없으면 0
+    if (smoothedTR[i] === 0) continue;
     const plusDI = (smoothedPlusDM[i] / smoothedTR[i]) * 100;
     const minusDI = (smoothedMinusDM[i] / smoothedTR[i]) * 100;
     const diSum = plusDI + minusDI;
@@ -143,8 +146,7 @@ export function calcADX(candles, period = 14) {
 }
 
 /**
- * MACD 계산
- (12, 26, 9)
+ * MACD 계산 (12, 26, 9)
  * 수정: histogram 인덱싱 버그 수정
  * @param {number[]} closes
  * @returns {{ macd: number[], signal: number[], histogram: number[] }}

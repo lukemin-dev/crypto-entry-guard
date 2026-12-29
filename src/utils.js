@@ -84,11 +84,10 @@ export function entryLabel(entry) {
  */
 export function strategyLabel(strategy) {
   const map = {
-    WAIT_PULLBACK:   '눌림 대기',
-    WAIT_BREAKOUT:   '돌파 확인',
-    WAIT_REVERSAL:   '반등 확인',
-    GRID_SUITABLE:   '그리드 가능',
-    WATCH:           '관망',
+    PULLBACK: '눌림 대기',
+    BREAKOUT: '돌파 확인',
+    BOUNCE:   '반등 확인',
+    WATCH:    '관망',
   };
   return map[strategy] ?? '—';
 }

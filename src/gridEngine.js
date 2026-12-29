@@ -1,8 +1,6 @@
 export function calcGridSuitability(params) {
   const { ind15m, ind1h, currentPrice, longScore, shortScore, entry, atr15m, candles15m, pivotHigh, pivotLow, support, resistance } = params;
 
-  const warnings = [];
-
   // 기본 반환 객체 구조
   const result = {
     score: 50, // 기본 점수
@@ -29,8 +27,8 @@ export function calcGridSuitability(params) {
   }
 
   // 2. EMA 정렬 상태 (15m, 1h)
-  if (ind15m && ind15m.emaAlignment) {
-    if (ind15m.emaAlignment === 'bullish' || ind15m.emaAlignment === 'bearish') {
+  if (ind15m && ind15m.alignment) {
+    if (ind15m.alignment === 'bullish' || ind15m.alignment === 'bearish') {
       result.score -= 10;
       result.reasons.push('15m 단기 추세 형성 (-)');
     } else {
@@ -41,8 +39,8 @@ export function calcGridSuitability(params) {
     result.warnings.push('15m 단기 추세 데이터가 없습니다.');
   }
 
-  if (ind1h && ind1h.emaAlignment) {
-    if (ind1h.emaAlignment === 'bullish' || ind1h.emaAlignment === 'bearish') {
+  if (ind1h && ind1h.alignment) {
+    if (ind1h.alignment === 'bullish' || ind1h.alignment === 'bearish') {
       result.score -= 10;
       result.reasons.push('1h 중기 추세 형성 (-)');
     } else {
@@ -52,7 +50,7 @@ export function calcGridSuitability(params) {
   }
 
   // 3. 진입 상태 (추격 금지면 감점)
-  if (entry === 'wait' || entry === 'CHASE_RISK' || entry === 'BLOCKED') {
+  if (entry === 'CHASE_RISK' || entry === 'BLOCKED') {
     result.score -= 15;
     result.reasons.push('현재 가격대 단기 과열 (-)');
   }
@@ -121,16 +119,18 @@ export function calcGridSuitability(params) {
   return result;
 }
 
-export function getStrategyPriority({ longScore, shortScore, entry, gridScore, pressure }) {
+export function getStrategyPriority({ longScore, shortScore, entry, gridScore }) {
   if (typeof longScore !== 'number' || typeof shortScore !== 'number') return { priority: '계산 대기 중', color: 'gray', reason: '' };
 
-  const diff = Math.abs(longScore - shortScore);
-
-  if (entry === 'forbidden') {
+  if (entry === 'BLOCKED') {
     return { priority: '관망 (리스크 회피)', color: 'red', reason: '리스크 또는 진입 금지 조건 발생' };
   }
 
-  if (diff >= 40 && (entry === 'enter_long' || entry === 'enter_short')) {
+  if (entry === 'CHASE_RISK') {
+    return { priority: '관망 (추격 금지)', color: 'gray', reason: '가격이 15분 EMA20에서 3% 넘게 벌어짐' };
+  }
+
+  if (entry === 'AVAILABLE') {
     return { priority: '직접 매매 후보 (추세 편승)', color: 'green', reason: '명확한 방향성과 진입 가능 상태' };
   }
 

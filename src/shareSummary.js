@@ -7,12 +7,9 @@ export function generateShareText(data) {
     longScore,
     shortScore,
     gridScore,
-    fundingStatus,
-    oiInterpretation,
     obPressure,
     premium,
     leverage,
-    rrRatio,
     blockers // array of strings
   } = data;
 

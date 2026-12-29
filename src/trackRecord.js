@@ -14,7 +14,9 @@ const EXPIRY_MS   = 24 * 60 * 60 * 1000; // 24시간
 async function _loadRecords() {
   try {
     const data = await chrome.storage.local.get([STORAGE_KEY]);
-    return Array.isArray(data[STORAGE_KEY]) ? data[STORAGE_KEY] : [];
+    const records = Array.isArray(data[STORAGE_KEY]) ? data[STORAGE_KEY] : [];
+    // 예전 버전은 방향을 'LONG_DOMINANT'처럼 저장해서 롱도 숏 기준으로 판정했다. 그 기록은 버린다.
+    return records.filter(r => r.direction === 'LONG' || r.direction === 'SHORT');
   } catch (e) {
     console.warn('[TrackRecord] storage 읽기 실패:', e.message);
     return [];
@@ -58,8 +60,8 @@ export async function saveSignalSnapshot(analysisResult, symbol, currentPrice) {
   const record = {
     id: `${symbol}_${Date.now()}`,
     symbol,
-    direction: analysisResult.direction,       // 'LONG' | 'SHORT'
-    entry: analysisResult.entry,               // 'AVAILABLE'
+    direction: analysisResult.dominant === 'long' ? 'LONG' : 'SHORT', // 손절가와 익절가를 잡은 방향
+    entry: analysisResult.entry,
     entryPrice: currentPrice || analysisResult.entryPrice,
     stopLoss: analysisResult.stopLoss || analysisResult.risk?.stop || null,
     tp1: analysisResult.tp1 || null,

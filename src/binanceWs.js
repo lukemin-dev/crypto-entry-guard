@@ -4,14 +4,12 @@
  *
  * 구독 스트림:
  *   - 선택 심볼: 15m kline + markPrice (1초 간격)
- *   - BTC 필터용: btcusdt 1h/4h kline (선택 심볼이 BTC가 아닐 때만)
  *
- * 주의: 1h/4h kline은 REST로 초기 로드 후
- *       WebSocket으로는 15m만 실시간 업데이트함.
- *       BTC 1h/4h는 방향 필터용으로 별도 스트림 구독.
+ * 1h/4h 캔들과 BTC 캔들은 분석을 누를 때 REST로만 받는다.
  */
 
-const WS_BASE = 'wss://fstream.binance.com/stream?streams=';
+// kline과 markPrice는 /market 아래에 있다. 바이낸스 공식 커넥터가 쓰는 주소와 같다.
+const WS_BASE = 'wss://fstream.binance.com/market/stream?streams=';
 
 export class BinanceWsManager {
   constructor() {
@@ -42,6 +40,8 @@ export class BinanceWsManager {
     if (!symbol) return;
     this.symbol = symbol.toUpperCase();
     this._closeWs();
+    this.reconnectAttempts = 0;
+    this.staleReconnectCount = 0;
     this._connect();
   }
 
@@ -64,6 +64,7 @@ export class BinanceWsManager {
 
   _connect() {
     if (!this.symbol) return;
+    this.isManualClose = false; // 처음 연결이 실패해도 다시 연결하도록 여기서 푼다
     const streams = this._buildStreams();
     const url = `${WS_BASE}${streams}`;
     this._lastUrl = url;
@@ -81,7 +82,6 @@ export class BinanceWsManager {
       this.reconnectAttempts = 0;
       this._setStatus('connected');
       this.lastMessageAt = Date.now();
-      this.isManualClose = false;
       this._startStaleCheck();
     };
 
@@ -91,12 +91,12 @@ export class BinanceWsManager {
       try {
         const msg = JSON.parse(event.data);
         this._handleMessage(msg);
-      } catch (e) {
+      } catch {
         // ignore non‑JSON messages
       }
     };
 
-    this.ws.onerror = (err) => {
+    this.ws.onerror = () => {
       console.log('[WS] 오류 발생 (상세 정보는 onclose에서 확인)');
     };
 
@@ -169,7 +169,7 @@ export class BinanceWsManager {
       this.ws.onerror = null;
       this.ws.onmessage = null;
       this.ws.onopen = null;
-      try { this.ws.close(1000, 'unsubscribe'); } catch (_) {}
+      try { this.ws.close(1000, 'unsubscribe'); } catch { /* 이미 닫힌 연결 */ }
       this.ws = null;
     }
   }
@@ -211,7 +211,7 @@ export class BinanceWsManager {
       oldWs.onerror = null;
       oldWs.onmessage = null;
       oldWs.onopen = null;
-      try { oldWs.close(1000, 'stale reconnect'); } catch (_) {}
+      try { oldWs.close(1000, 'stale reconnect'); } catch { /* 이미 닫힌 연결 */ }
     }
     this.ws = null;
     this._stopStaleCheck();
