@@ -3,29 +3,28 @@
  * 과거 데이터로 signal engine 정확도를 검증
  */
 
-import { fetchKlines } from './binanceApi.js';
 import { TRADITIONAL_WEIGHTS, ELDER_WEIGHTS, runSignalEngine } from './signalEngine.js';
 
 const WINDOW = 200;       // signal engine에 넣는 캔들 수
 const LOOKAHEAD = 96;     // 진입 후 최대 96봉(24시간) 이내 판정
-const MS_15M = 15 * 60 * 1000;
 
 /**
- * 15m 타임스탬프 기준으로 1h/4h 캔들을 슬라이스
+ * 그 시각까지 마감된 1h/4h 캔들만 가져온다.
+ * 진행 중이던 캔들을 넣으면 그때는 몰랐을 종가를 미리 보게 된다.
  * @param {Array} candles - 전체 1h/4h 캔들
- * @param {number} cutoffTime - 이 시각 이전 캔들만 포함
+ * @param {number} time - 신호를 계산하는 시각 (15m 캔들이 마감된 시각)
  * @param {number} count - 가져올 캔들 수
  */
-function sliceBefore(candles, cutoffTime, count) {
-  const filtered = candles.filter(c => c.openTime <= cutoffTime);
-  return filtered.slice(-count);
+export function closedCandles(candles, time, count) {
+  return candles.filter(c => c.closeTime <= time).slice(-count);
 }
 
 /**
  * 진입 후 TP1/SL 도달 여부 확인
+ * @param {number} entryIdx - 진입한 캔들. 이 캔들의 종가에 들어갔다고 보고 다음 캔들부터 확인한다.
  * @returns {{ result: 'WIN'|'LOSS'|'EXPIRED', barsHeld: number, exitPrice: number, pnlPct: number }}
  */
-function checkOutcome(candles15m, entryIdx, signal) {
+export function checkOutcome(candles15m, entryIdx, signal) {
   const entry = signal.entryPrice;
   const tp1   = signal.tp1;
   const sl    = signal.stopLoss;
@@ -40,7 +39,7 @@ function checkOutcome(candles15m, entryIdx, signal) {
     const barsHeld = j - entryIdx;
 
     if (isLong) {
-      // 숏에서는 low가 SL, high가 TP
+      // LONG: low가 SL, high가 TP. 한 캔들이 둘 다 닿으면 SL로 센다.
       if (c.low <= sl) {
         const pnl = ((sl - entry) / entry) * 100;
         return { result: 'LOSS', barsHeld, exitPrice: sl, pnlPct: pnl };
@@ -71,7 +70,7 @@ function checkOutcome(candles15m, entryIdx, signal) {
 /**
  * 통계 집계
  */
-function computeStats(trades) {
+export function computeStats(trades) {
   if (trades.length === 0) {
     return {
       totalSignals: 0, wins: 0, losses: 0, winRate: 0,
@@ -134,12 +133,12 @@ function runSimulation(sym, candles15m, candles1h, candles4h, btc1h, btc4h, weig
     if (i - lastEntryIdx < 5) continue;
 
     const slice15m = candles15m.slice(i - WINDOW, i);
-    const cutoffTime = candles15m[i - 1].openTime;
+    const signalTime = candles15m[i - 1].closeTime;
 
-    const slice1h  = sliceBefore(candles1h,  cutoffTime, WINDOW);
-    const slice4h  = sliceBefore(candles4h,  cutoffTime, WINDOW);
-    const sliceBtc1h = sliceBefore(btc1h, cutoffTime, WINDOW);
-    const sliceBtc4h = sliceBefore(btc4h, cutoffTime, WINDOW);
+    const slice1h  = closedCandles(candles1h, signalTime, WINDOW);
+    const slice4h  = closedCandles(candles4h, signalTime, WINDOW);
+    const sliceBtc1h = closedCandles(btc1h, signalTime, WINDOW);
+    const sliceBtc4h = closedCandles(btc4h, signalTime, WINDOW);
 
     if (slice1h.length < 50 || slice4h.length < 50) continue;
 
@@ -153,13 +152,13 @@ function runSimulation(sym, candles15m, candles1h, candles4h, btc1h, btc4h, weig
         btcCandles4h: sliceBtc4h,
         customWeights: weights
       });
-    } catch (e) {
+    } catch {
       continue;
     }
 
     if (result.error || result.entry !== 'AVAILABLE') continue;
 
-    const outcome = checkOutcome(candles15m, i, result);
+    const outcome = checkOutcome(candles15m, i - 1, result);
     trades.push({
       idx: i,
       time: candles15m[i].openTime,
@@ -188,6 +187,7 @@ async function fetchAllKlines(sym, interval, total) {
     const limit = Math.min(1500, total - allCandles.length);
     const url = `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${interval}&limit=${limit}&endTime=${endTime}`;
     const res = await fetch(url);
+    if (!res.ok) throw new Error(`${sym} ${interval} 캔들을 받지 못했습니다 (HTTP ${res.status})`);
     const data = await res.json();
     if (!data || data.length === 0) break;
     
@@ -211,7 +211,7 @@ async function fetchAllKlines(sym, interval, total) {
  * 백테스트 실행
  * @param {string} symbol - 심볼 (예: BTCUSDT)
  * @param {Function} onProgress - 진행률 콜백 (0~100)
- * @returns {Promise<Object>} 백테스트 결과 { traditional, elder, period }
+ * @returns {Promise<Object>} 백테스트 결과 { traditional, elder, optimized, period }
  */
 export async function runBacktest(symbol, onProgress) {
   if (!symbol) throw new Error('심볼이 필요합니다');
@@ -241,11 +241,11 @@ export async function runBacktest(symbol, onProgress) {
   // 3. 개선(Elder) 로직 테스트
   const statsElder = runSimulation(sym, candles15m, candles1h, candles4h, btc1h, btc4h, ELDER_WEIGHTS, onProgress, 45, 60);
 
-  // 4. AI 최적화 (Random Search 20번)
+  // 4. 비중을 바꿔 가며 같은 기간에서 총 수익이 가장 큰 조합 찾기
   let bestStats = null;
   let bestWeights = null;
   
-  // 5가지 고정 프리셋 + 15가지 랜덤 가중치로 탐색
+  // 정해 둔 5가지 + 무작위 100가지
   const candidates = [
     { ema15m: 25, ema1h: 10, ema4h: 5, rsi: 15, macd: 10, volume: 10, btcFilter: 15, atr: 10 }, // 단기 집중
     { ema15m: 20, ema1h: 15, ema4h: 5, rsi: 10, macd: 10, volume: 10, btcFilter: 20, atr: 10 }, // 15m/1h 집중

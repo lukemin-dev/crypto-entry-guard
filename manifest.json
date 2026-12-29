@@ -17,11 +17,10 @@
   ],
   "host_permissions": [
     "https://fapi.binance.com/*",
-    "https://fstream.binance.com/*",
     "https://api.upbit.com/*",
     "https://api.bithumb.com/*"
   ],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'self' https://fapi.binance.com https://fstream.binance.com wss://fstream.binance.com https://api.upbit.com https://api.bithumb.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'self' https://fapi.binance.com wss://fstream.binance.com https://api.upbit.com https://api.bithumb.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
   }
 }

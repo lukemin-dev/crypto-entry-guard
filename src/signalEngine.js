@@ -8,7 +8,7 @@
 import { calcAllIndicators } from './indicators.js';
 
 /**
- * 점수 계산 항목 가중치 (합계 = 100)
+ * 점수 계산 항목 가중치. 합계가 100이 아니어도 runSignalEngine이 100점 만점으로 바꾼다.
  */
 export const TRADITIONAL_WEIGHTS = {
   ema15m:    15,
@@ -325,7 +325,7 @@ export function runSignalEngine({ candles15m, candles1h, candles4h, btcCandles1h
   let entry;
   if (blockers.length > 0) {
     const onlyMinor = blockers.every(b =>
-      b.includes('손익비') || b.includes('점수 차') || b.includes('방향성 불명확') || b.includes('추세 강도 미달')
+      b.includes('손익비') || b.includes('점수 차') || b.includes('방향성 불명확')
     );
     entry = onlyMinor ? 'WAIT' : 'BLOCKED';
   } else {

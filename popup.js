@@ -76,7 +76,6 @@ const el = {
   tgCard:         $('trade-guide-card'),
   tgTime:         $('tg-time'),
   tgDesc:         $('tg-desc'),
-  psCard:         $('position-sizer-card'),
   psCapital:      $('ps-capital'),
   psRisk:         $('ps-risk'),
   psResult:       $('ps-result'),
@@ -135,11 +134,6 @@ const el = {
   btProgressFill:  $('bt-progress-fill'),
   btProgressText:  $('bt-progress-text'),
   btResults:       $('bt-results'),
-  btWinrate:       $('bt-winrate'),
-  btWins:          $('bt-wins'),
-  btLosses:        $('bt-losses'),
-  btSignals:       $('bt-signals'),
-  btDetails:       $('bt-details'),
 };
 
 // ── 초기화 ───────────────────────────────────────────────
@@ -159,6 +153,8 @@ async function init() {
     showEmpty();
   });
   el.shareBtn.addEventListener('click', onShare);
+  el.psCapital.addEventListener('input', updatePositionSizer);
+  el.psRisk.addEventListener('input', updatePositionSizer);
   if (el.backtestBtn) el.backtestBtn.addEventListener('click', onBacktest);
 
   // WebSocket 콜백
@@ -176,7 +172,6 @@ async function init() {
     document.body.dataset.theme = 'dark';
     updateThemeToggleIcon('dark');
   }
-// duplicate ws.onMarkPrice assignment removed
 
   // 캔들 타이머 시작
   startCandleTimer();
@@ -262,7 +257,7 @@ function hideSuggestions() {
 async function onAnalyze() {
   const sym = el.symbolInput.value.trim().toUpperCase();
   if (!sym) { showError('심볼을 입력하세요.'); return; }
-  if (!/^[A-Z]{2,20}$/.test(sym)) {
+  if (!/^[A-Z0-9]{2,20}$/.test(sym)) {
     showError('올바른 심볼 형식을 입력하세요. (예: BTCUSDT)');
     return;
   }
@@ -284,6 +279,7 @@ async function onAnalyze() {
   state.candles     = { '15m': [], '1h': [], '4h': [] };
   state.btcCandles  = { '1h': [], '4h': [] };
   state.currentPrice = null;
+  state.fundingRate = null;
   state.analysisResult = null;
 
   chrome.storage.local.set({ lastSymbol: sym }).catch(() => {});
@@ -346,7 +342,7 @@ async function onAnalyze() {
     ws.subscribe(sym);
     console.log('[popup] WS 구독 URL:', ws.getUrl());
 
-    // 60초마다 재분석 (1h/4h 캔들은 REST로만 갱신)
+    // 60초마다 재분석 (1h/4h 캔들은 분석을 누를 때만 새로 받는다)
     state.reanalysisTimer = setInterval(runAnalysis, 60_000);
 
     hideLoading();
@@ -411,12 +407,12 @@ async function runAnalysis() {
   
   const obAnalysis = analyzeOrderBook(state.orderBookData);
 
-  const ind15m = result.indicators?.['15m'] || {};
-  const atrValue = ind15m.atr || result.atr || result.atr14 || result.volatility?.atr || null;
+  const { ind15m, ind1h } = result.indicators;
+  const atrValue = ind15m.atr;
 
   const gridAnalysis = calcGridSuitability({
-    ind15m: ind15m,
-    ind1h: result.indicators?.['1h'],
+    ind15m,
+    ind1h,
     currentPrice: state.currentPrice,
     longScore: result.longScore,
     shortScore: result.shortScore,
@@ -429,24 +425,11 @@ async function runAnalysis() {
     resistance: ind15m.resistance || result.resistance
   });
 
-  console.log('[Leverage Input]', {
-    currentPrice: state.currentPrice,
-    entryPrice: result.entryPrice,
-    stopLossPrice: result.stopLoss || result.risk?.stop,
-    atr: atrValue,
-    candles15mLength: state.candles['15m']?.length,
-    firstCandle: state.candles['15m']?.[0],
-    lastCandle: state.candles['15m']?.[state.candles['15m']?.length - 1],
-    risk: result.risk,
-    signalResult: result
-  });
-
   const priorityAnalysis = getStrategyPriority({
     longScore: result.longScore,
     shortScore: result.shortScore,
     entry: result.entry,
-    gridScore: gridAnalysis.score,
-    pressure: obAnalysis.pressure
+    gridScore: gridAnalysis.score
   });
   
   const premiumAnalysis = calcPremium(state.upbitPrice, state.bithumbPrice, state.currentPrice, state.usdtKrwRate);
@@ -501,11 +484,9 @@ function onShare() {
     longScore: r.longScore ?? 0,
     shortScore: r.shortScore ?? 0,
     gridScore: ex.grid.score ?? 0,
-    fundingStatus: ex.funding.status,
-    oiInterpretation: ex.oi.interpretation,
     obPressure: ex.ob.pressure,
     premium: ex.premium,
-    rrRatio: r.rr ? `1:${r.rr.toFixed(2)}` : 'N/A',
+    leverage: ex.leverage,
     blockers: r.blockers
   });
 
@@ -562,10 +543,10 @@ function renderResult(r) {
   
   // 핵심 이유 1개만 (Hero 영역)
   if (r.blockers && r.blockers.length > 0) {
-    el.heroReason.textContent = escapeHtml(r.blockers[0]);
+    el.heroReason.textContent = r.blockers[0];
     el.heroReason.style.display = 'block';
   } else if (r.extras && r.extras.priority && r.extras.priority.reason) {
-    el.heroReason.textContent = escapeHtml(r.extras.priority.reason);
+    el.heroReason.textContent = r.extras.priority.reason;
     el.heroReason.style.display = 'block';
   } else {
     el.heroReason.style.display = 'none';
@@ -648,7 +629,10 @@ function renderResult(r) {
     el.pnlTbody.innerHTML = '';
   }
 
-  // 5. 보조 지표 (Compact Grid)
+  // 5. 진입 수량 계산기
+  updatePositionSizer();
+
+  // 6. 보조 지표 (Compact Grid)
   const ex = r.extras;
   if (ex) {
     el.miniFunding.textContent = ex.funding.pct;
@@ -679,65 +663,6 @@ function renderResult(r) {
 
   // 업데이트 시간
   el.lastUpdate.textContent = state.lastUpdate ? fmtTime(state.lastUpdate) : '—';
-}
-
-function renderBlockers(blockers) {
-  if (!blockers || blockers.length === 0) {
-    el.blockersCard.style.display = 'none';
-  } else {
-    el.blockersCard.style.display = 'block';
-    let html = '';
-    const top3 = blockers.slice(0, 3);
-    top3.forEach((b, i) => {
-      html += `<div class="blocker-item" style="color:var(--accent-red); margin-bottom:4px;">${i + 1}. ${escapeHtml(b)}</div>`;
-    });
-    
-    if (blockers.length > 3) {
-      const rest = blockers.slice(3).map((b, i) => `<div class="blocker-item" style="color:var(--accent-red); margin-bottom:4px;">${i + 4}. ${escapeHtml(b)}</div>`).join('');
-      html += `<div id="blockers-more" style="display:none; margin-top:4px;">${rest}</div>`;
-      html += `<div id="blockers-toggle" style="color:var(--text-muted); cursor:pointer; font-size:11px; margin-top:4px; text-decoration:underline;">[더보기]</div>`;
-    }
-    el.blockersBody.innerHTML = html;
-    
-    const toggle = document.getElementById('blockers-toggle');
-    if (toggle) {
-      toggle.addEventListener('click', (e) => {
-        const m = document.getElementById('blockers-more');
-        if (m.style.display === 'none') {
-          m.style.display = 'block';
-          e.target.textContent = '[접기]';
-        } else {
-          m.style.display = 'none';
-          e.target.textContent = '[더보기]';
-        }
-      });
-    }
-  }
-}
-
-function renderBreakdown(breakdown) {
-  if (!breakdown || !breakdown.length) return;
-  const rows = breakdown.map(item => `
-    <div class="breakdown-row">
-      <span class="bd-label">${escapeHtml(item.label)}</span>
-      <span class="bd-long">${item.long ?? '—'}</span>
-      <span class="bd-short">${item.short ?? '—'}</span>
-    </div>
-    ${item.note ? `<div class="breakdown-note">${escapeHtml(item.note)}</div>` : ''}
-  `).join('');
-
-  el.breakdownTable.innerHTML = `
-    <div class="breakdown-header-row">
-      <span>항목</span><span>롱</span><span>숏</span>
-    </div>
-    ${rows}
-  `;
-}
-
-function toggleBreakdown() {
-  const visible = el.breakdownTable.classList.toggle('visible');
-  el.breakdownIcon.textContent = visible ? '▴' : '▾';
-  el.breakdownLabel.textContent = visible ? '항목별 점수 분해 닫기' : '항목별 점수 분해 보기';
 }
 
 // Theme toggle functions
@@ -907,8 +832,8 @@ function updatePositionSizer() {
     if(el.psResult) el.psResult.innerHTML = '진입가 및 손절가 데이터가 부족합니다.';
     return;
   }
-  if (r.entry === 'BLOCKED' || r.entry === 'WAIT') {
-    if(el.psResult) el.psResult.innerHTML = '현재 진입 대기(WAIT/BLOCKED) 상태이므로 계산하지 않습니다.';
+  if (r.entry !== 'AVAILABLE') {
+    if(el.psResult) el.psResult.innerHTML = '진입 신호가 나왔을 때만 계산합니다.';
     return;
   }
 
@@ -942,7 +867,7 @@ function updatePositionSizer() {
       <span>진입 수량 (Position Size):</span>
       <strong style="color:var(--blue);">$${positionSizeDollar.toFixed(2)}</strong>
     </div>
-    <div style="display:flex; justify-content:space-between; padding-top:6px; border-top:1px dashed var(--border);">
+    <div style="display:flex; justify-content:space-between; padding-top:6px; border-top:1px dashed var(--line);">
       <span>최소 요구 레버리지:</span>
       <strong style="color:var(--green);">${recLeverage}x</strong>
     </div>
@@ -965,7 +890,7 @@ async function renderTrackRecord() {
       el.trackLosses.textContent = '0';
       el.trackStreak.textContent = '—';
       el.trackPending.style.display = 'none';
-      el.trackHistory.innerHTML = '<div class="track-empty">📊 아직 기록이 없습니다.<br>"진입 가능" 분석 시 자동 기록됩니다.</div>';
+      el.trackHistory.innerHTML = '<div class="track-empty">📊 아직 기록이 없습니다.<br>"진입 금지"가 아닌 신호를 자동으로 기록합니다.</div>';
       return;
     }
 
@@ -1048,10 +973,7 @@ async function onBacktest() {
 
     renderBacktestResults(stats);
   } catch (e) {
-    el.btProgress.style.display = 'none';
-    el.btResults.style.display = 'none';
-    el.btDetails.innerHTML = `<div style="grid-column:1/-1; text-align:center; color:var(--red); padding:12px;">❌ ${escapeHtml(e.message)}</div>`;
-    el.btResults.style.display = 'block';
+    el.btProgressText.textContent = `백테스트 실패: ${e.message}`;
   } finally {
     el.backtestBtn.disabled = false;
     el.backtestBtn.textContent = '📈 백테스트 실행';
@@ -1131,8 +1053,8 @@ function renderBacktestResults(res) {
   // 가중치 정보 추가
   if (o.weights) {
     const w = o.weights;
-    const wText = `[AI 황금 비율] 15m: ${w.ema15m} | 1h: ${w.ema1h} | 4h: ${w.ema4h} | BTC: ${w.btcFilter}`;
-    let wRow = document.createElement('tr');
+    const wText = `[이 기간에서 가장 잘 나온 비중] 15m: ${w.ema15m} | 1h: ${w.ema1h} | 4h: ${w.ema4h} | BTC: ${w.btcFilter}`;
+    const wRow = document.createElement('tr');
     wRow.innerHTML = `<td colspan="4" style="text-align:center; padding-top:12px; font-size:11px; color:var(--yellow); font-weight:600;">${wText}</td>`;
     tbody.appendChild(wRow);
   }
